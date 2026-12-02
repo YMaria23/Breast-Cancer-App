@@ -7,3 +7,6 @@ pydicom
 pandas
 openpyxl
 openai>=1.0
+fastapi
+uvicorn
+python-multipart

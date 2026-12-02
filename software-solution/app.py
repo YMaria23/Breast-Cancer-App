@@ -9,19 +9,28 @@ import pydicom
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+import threading
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
 
 from ai import ai_service, config
 
-app = FastAPI(title="PACS Diagnostic API")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TEAM_NUMBER = 2
 PREFIX = f"/aiinference/{TEAM_NUMBER}"
 PORT = 9000 + TEAM_NUMBER
+MAX_UPLOAD_MB = 30
 
-app = FastAPI(title="PACS Diagnostic API")
+@asynccontextmanager
+async def lifespan(app):
+    threading.Thread(target=ai_service.get_backend, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="PACS Diagnostic API", lifespan=lifespan)
 router = APIRouter(prefix=PREFIX)
 
 
@@ -48,6 +57,8 @@ def read_dicom_bytes(raw_bytes: bytes):
 
 
 def decode_uploaded_file(raw_bytes: bytes, filename: str):
+    if len(raw_bytes) > MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File too large (max {MAX_UPLOAD_MB} MB)")
     try:
         if filename.lower().endswith(".dcm"):
             pixels, info = read_dicom_bytes(raw_bytes)
@@ -104,7 +115,8 @@ def index():
 
 @router.get("/health")
 def health():
-    return {"status": "ok"}
+    backend = ai_service._backend
+    return {"status": "ok", "model": backend.name if backend else "loading"}
 
 @router.post("/api/preview")
 def preview_image(file: UploadFile = File(...)):

@@ -330,10 +330,42 @@
       updateOverlayVisibility();
     });
 
+    const MAX_UPLOAD_MB = 30;
+
+    async function postWithTimeout(url, options, seconds) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), seconds * 1000);
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (e) {
+          data = { detail: `Server error (${res.status})` };
+        }
+        return { res, data };
+      } catch (err) {
+        if (err.name === "AbortError") {
+          throw new Error(`No answer from the server after ${seconds} s. Try again in a minute.`);
+        }
+        throw new Error("Could not reach the server.");
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     // Încărcare imediată (preview + date pacient)
     fileInput.addEventListener("change", async () => {
       const file = fileInput.files[0];
       if (!file) return;
+
+      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        lblStatus.style.color = "#ff5555";
+        lblStatus.textContent = `File too large (max ${MAX_UPLOAD_MB} MB).`;
+        lblStatus.style.display = "block";
+        fileInput.value = "";
+        return;
+      }
 
       selectedFile = file;
       lastResult = null;
@@ -349,8 +381,7 @@
       form.append("file", file);
 
       try {
-        const res = await fetch("api/preview", { method: "POST", body: form });
-        const data = await res.json();
+        const { res, data } = await postWithTimeout("api/preview", { method: "POST", body: form }, 60);
         if (!res.ok) throw new Error(data.detail || "Failed to load image");
 
         imgW = data.width;
@@ -396,8 +427,7 @@
       form.append("file", selectedFile);
 
       try {
-        const res = await fetch("api/analyse", { method: "POST", body: form });
-        const data = await res.json();
+        const { res, data } = await postWithTimeout("api/analyse", { method: "POST", body: form }, 180);
         if (!res.ok) throw new Error(data.detail || "Analysis failed");
 
         lastResult = data;
@@ -449,18 +479,23 @@
 
     async function submitFeedback(feedbackType) {
       if (!lastResult) return;
-      await fetch("api/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          file: lastResult.file,
-          feedback: feedbackType,
-          priority: lastResult.priority,
-          malignant: lastResult.malignant,
-          model: lastResult.model,
-        }),
-      });
-      alert(`Thank you for your ${feedbackType} feedback. This helps improve the model.`);
+      try {
+        const { res } = await postWithTimeout("api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            file: lastResult.file,
+            feedback: feedbackType,
+            priority: lastResult.priority,
+            malignant: lastResult.malignant,
+            model: lastResult.model,
+          }),
+        }, 15);
+        if (!res.ok) throw new Error();
+        alert(`Thank you for your ${feedbackType} feedback. This helps improve the model.`);
+      } catch (err) {
+        alert("Could not save the feedback. Please try again.");
+      }
     }
   </script>
 </body>

@@ -1,6 +1,11 @@
-# How to run the app (Milestone 3)
+# How to run the app
 
-The app is `ui_ppi.py`: a PACS-style viewer that opens a mammogram, runs the GMIC model on it, shows the urgency, the scores and a heatmap, and writes a short explanation with an LLM on UBB LLMHub. Details about the models are in `../MODEL.md`.
+The app comes in two versions that use the same AI code (`ai/`):
+
+- **Desktop:** `ui_ppi.py`, a PACS-style viewer that opens a mammogram, runs the GMIC model on it, shows the urgency, the scores and a heatmap, and writes a short explanation with an LLM on UBB LLMHub.
+- **Web:** `app.py`, a FastAPI backend with the same interface as a web page (`static/index.html`). This is the version for the faculty server.
+
+Details about the models are in `../MODEL.md`.
 
 ## Requirements
 
@@ -9,7 +14,7 @@ The app is `ui_ppi.py`: a PACS-style viewer that opens a mammogram, runs the GMI
 - Git
 - Optional: a UBB Microsoft account for LLMHub (for the LLM explanation)
 
-Python packages are in `requirements.txt`: torch, torchvision, numpy, opencv-python, PyQt5, pydicom, pandas, openpyxl, openai.
+Python packages are in `requirements.txt`: torch, torchvision, numpy, opencv-python, PyQt5, pydicom, pandas, openpyxl, openai, fastapi, uvicorn, python-multipart.
 
 ## 1. Set up (once)
 
@@ -78,7 +83,31 @@ python ui_ppi.py
 
 Every model and LLM call is logged in `logs/ai_calls.jsonl`.
 
-## 4. Run the tests
+## 4. Run the web version
+
+```
+cd /d C:\path\to\Breast-Cancer-App\software-solution
+.venv\Scripts\activate
+python app.py
+```
+
+Then open **http://127.0.0.1:9002/aiinference/2/** in a browser. Keep the `/` at the end: the page loads its data from addresses relative to that link.
+
+The web page works like the desktop app: upload, Run AI Analysis, Show Heatmap, Good / Bad.
+
+The model starts loading as soon as the server starts and takes from a few seconds to about a minute on a slow CPU. Until it is ready, an analysis waits for it. To check, open `/aiinference/2/health`: it shows `"model": "loading"` and then the model name.
+
+The team number (2) sets the port (9002) and the link prefix (`/aiinference/2`); both are at the top of `app.py`.
+
+| Address (after `/aiinference/2`) | What it does |
+|---|---|
+| `/` | The web page |
+| `/health` | Server status and whether the model is loaded |
+| `POST /api/preview` | Returns the uploaded image to display |
+| `POST /api/analyse` | Runs the model: urgency, scores, explanation, regions, heatmap |
+| `POST /api/feedback` | Saves Good / Bad to `logs/feedback.jsonl` |
+
+## 5. Run the tests
 
 From the repository root (one level up), with the virtual environment active:
 
@@ -110,3 +139,5 @@ All optional, in `.env` or as environment variables:
 | `Explanation by: template (LLM failed: APITimeoutError)` | The LLM did not answer in time. Run `python -m ai.check_llm`; if only one model times out, change `LLM_MODEL` in `.env`. |
 | `Explanation by: template (no LLM configured)` | `.env` is missing or not in `software-solution/`. On Windows check it is not called `.env.txt`. |
 | `ModuleNotFoundError` | The venv is not active. Run `.venv\Scripts\activate` first. |
+| `Form data requires "python-multipart" to be installed` | Run `pip install -r requirements.txt` again; the web version needs the new packages. |
+| The web page opens but nothing happens on upload | Open the link with `/` at the end (`.../aiinference/2/`). |
