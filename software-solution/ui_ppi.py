@@ -8,7 +8,7 @@ import pydicom
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QPushButton, QLabel, QFileDialog, QFrame,
                              QMessageBox, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
-                             QGraphicsRectItem)
+                             QGraphicsRectItem,QScrollArea)
 from PyQt5.QtGui import QPixmap, QImage, QFont, QPen, QColor
 from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
 
@@ -258,6 +258,13 @@ class PACSInterface(QMainWindow):
         self.lbl_result = QLabel("")
         self.lbl_result.setObjectName("result_label")
         self.lbl_result.setWordWrap(True)
+        self.lbl_result.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+
+        self.result_scroll = QScrollArea()
+        self.result_scroll.setWidgetResizable(True)
+        self.result_scroll.setFrameShape(QFrame.NoFrame)
+        self.result_scroll.setStyleSheet("background-color: transparent;")
+        self.result_scroll.setWidget(self.lbl_result)
 
         feedback_layout = QHBoxLayout()
         self.btn_thumbs_up = QPushButton("Good")
@@ -273,7 +280,7 @@ class PACSInterface(QMainWindow):
         feedback_layout.addWidget(self.btn_regenerate)
 
         result_layout.addWidget(self.lbl_disclaimer)
-        result_layout.addWidget(self.lbl_result)
+        result_layout.addWidget(self.result_scroll)
         result_layout.addLayout(feedback_layout)
         self.result_container.hide()
 
@@ -285,7 +292,7 @@ class PACSInterface(QMainWindow):
         sidebar_layout.addWidget(self.lbl_patient_info)
         sidebar_layout.addStretch()
         sidebar_layout.addWidget(self.lbl_status)
-        sidebar_layout.addWidget(self.result_container)
+        sidebar_layout.addWidget(self.result_container,1)
 
         self.image_viewer = InteractiveImageViewer()
 

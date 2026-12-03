@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>PACS Diagnostic Viewer</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #121212;
+      color: #e0e0e0;
+      font-family: 'Segoe UI', Arial, sans-serif;
+    }
+
+    body {
+      display: flex;
+    }
+
+    #sidebar {
+      width: 320px;
+      min-width: 320px;
+      background-color: #1e1e1e;
+      border-right: 1px solid #333;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      height: 100vh;
+    }
+
+    #title-label {
+      color: #888;
+      font-size: 12px;
+      font-weight: bold;
+      letter-spacing: 1px;
+    }
+
+    .btn {
+      background-color: #333333;
+      color: #e0e0e0;
+      border: 1px solid #555;
+      padding: 8px;
+      border-radius: 4px;
+      font-weight: bold;
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+      text-align: center;
+      user-select: none;
+    }
+    .btn:hover:not(:disabled) { background-color: #444444; }
+    .btn:active:not(:disabled) { background-color: #222222; }
+    .btn.checked {
+      background-color: #2a3a4a;
+      border: 1px solid #6aa0d8;
+    }
+    .btn:disabled, .btn.disabled {
+      background-color: #1a1a1a;
+      color: #555;
+      border: 1px solid #333;
+      cursor: default;
+      pointer-events: none;
+    }
+
+    #patient-info {
+      margin-top: 15px;
+      color: #aaa;
+      font-size: 17px;
+      line-height: 1.5;
+      white-space: pre-line;
+      word-break: break-word;
+      display: none;
+    }
+
+    .spacer {
+      flex: 1 1 auto;
+      min-height: 10px;
+    }
+
+    #status-label {
+      color: #50fa7b;
+      font-size: 13px;
+      font-weight: bold;
+      text-align: center;
+      white-space: pre-line;
+      display: none;
+    }
+
+    #result-container {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      flex: 1 1 50%;
+    }
+
+    #disclaimer {
+      color: #888;
+      font-size: 15px;
+      font-style: italic;
+    }
+
+    #result-label {
+      font-size: 17px;
+      padding: 10px;
+      border-radius: 4px;
+      overflow-y: auto;
+      flex: 1 1 auto;
+      min-height: 80px;
+      line-height: 1.35;
+      word-wrap: break-word;
+    }
+
+    #result-label.HIGH {
+      color: #ff5555;
+      border: 1px solid #ff5555;
+      background-color: #2a1111;
+    }
+    #result-label.MEDIUM {
+      color: #ffb86c;
+      border: 1px solid #ffb86c;
+      background-color: #2a2011;
+    }
+    #result-label.LOW {
+      color: #50fa7b;
+      border: 1px solid #50fa7b;
+      background-color: #112a18;
+    }
+
+    #feedback-layout {
+      display: flex;
+      gap: 8px;
+    }
+    #feedback-layout .btn {
+      flex: 1;
+    }
+
+    /* Interactive Image Viewer (identic cu QGraphicsView) */
+    #viewer {
+      flex: 1;
+      background-color: #000000;
+      border: 1px solid #333;
+      position: relative;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none;
+    }
+    #viewer.dragging { cursor: grabbing; }
+
+    #scene {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      display: none;
+    }
+
+    #base-img {
+      display: block;
+      pointer-events: none;
+    }
+
+    #heatmap-img {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0.55;
+      pointer-events: none;
+      display: none;
+    }
+
+    #roi-svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <div id="title-label">DIAGNOSTIC TOOLS</div>
+
+    <label id="btn-upload-label" class="btn">
+      Upload Image (.dcm / .png)
+      <input id="file-input" type="file" accept=".dcm,.png,.jpg,.jpeg,.tif,.tiff" hidden />
+    </label>
+
+    <button id="btn-analyse" class="btn" disabled>Run AI Analysis</button>
+    <button id="btn-heatmap" class="btn checked" style="display:none;">Show Heatmap</button>
+
+    <div id="patient-info"></div>
+
+    <div class="spacer"></div>
+
+    <div id="status-label">Analyzing your image...</div>
+
+    <div id="result-container">
+      <div id="disclaimer">AI suggestion • may be wrong</div>
+      <div id="result-label"></div>
+      <div id="feedback-layout">
+        <button class="btn" onclick="submitFeedback('positive')">Good</button>
+        <button class="btn" onclick="submitFeedback('negative')">Bad</button>
+        <button id="btn-regenerate" class="btn" onclick="startAnalysis()">Regenerate</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="viewer">
+    <div id="scene">
+      <img id="base-img" draggable="false" />
+      <img id="heatmap-img" draggable="false" />
+      <svg id="roi-svg"></svg>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById("file-input");
+    const btnUploadLabel = document.getElementById("btn-upload-label");
+    const btnAnalyse = document.getElementById("btn-analyse");
+    const btnHeatmap = document.getElementById("btn-heatmap");
+    const btnRegenerate = document.getElementById("btn-regenerate");
+    const lblPatientInfo = document.getElementById("patient-info");
+    const lblStatus = document.getElementById("status-label");
+    const resultContainer = document.getElementById("result-container");
+    const lblResult = document.getElementById("result-label");
+
+    const viewer = document.getElementById("viewer");
+    const scene = document.getElementById("scene");
+    const baseImg = document.getElementById("base-img");
+    const heatmapImg = document.getElementById("heatmap-img");
+    const roiSvg = document.getElementById("roi-svg");
+
+    let selectedFile = null;
+    let lastResult = null;
+    let heatmapChecked = true;
+
+    // Stare pentru zoom & pan
+    let imgW = 0, imgH = 0;
+    let scale = 1, minZoom = 1, tx = 0, ty = 0;
+    let isDragging = false, dragStartX = 0, dragStartY = 0;
+
+    function applyTransform() {
+      scene.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    }
+
+    function fitToView() {
+      if (!imgW || !imgH) return;
+      const vw = viewer.clientWidth;
+      const vh = viewer.clientHeight;
+      minZoom = Math.min(vw / imgW, vh / imgH);
+      scale = minZoom;
+      tx = (vw - imgW * scale) / 2;
+      ty = (vh - imgH * scale) / 2;
+      applyTransform();
+    }
+
+    window.addEventListener("resize", () => {
+      if (!imgW || !imgH) return;
+      const prevScale = scale;
+      fitToView();
+      if (prevScale > minZoom) {
+        scale = prevScale;
+        applyTransform();
+      }
+    });
+
+    viewer.addEventListener("wheel", (e) => {
+      if (!imgW) return;
+      e.preventDefault();
+      const rect = viewer.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
+      const zoomIn = 1.15;
+      let factor = e.deltaY < 0 ? zoomIn : 1 / zoomIn;
+      if (scale * factor < minZoom) factor = minZoom / scale;
+
+      tx = mx - (mx - tx) * factor;
+      ty = my - (my - ty) * factor;
+      scale *= factor;
+      applyTransform();
+    }, { passive: false });
+
+    viewer.addEventListener("mousedown", (e) => {
+      if (!imgW) return;
+      isDragging = true;
+      dragStartX = e.clientX - tx;
+      dragStartY = e.clientY - ty;
+      viewer.classList.add("dragging");
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      tx = e.clientX - dragStartX;
+      ty = e.clientY - dragStartY;
+      applyTransform();
+    });
+
+    window.addEventListener("mouseup", () => {
+      isDragging = false;
+      viewer.classList.remove("dragging");
+    });
+
+    function clearOverlay() {
+      heatmapImg.src = "";
+      heatmapImg.style.display = "none";
+      roiSvg.innerHTML = "";
+      roiSvg.style.display = "none";
+    }
+
+    function updateOverlayVisibility() {
+      const hasHeatmap = Boolean(heatmapImg.getAttribute("src"));
+      heatmapImg.style.display = (heatmapChecked && hasHeatmap) ? "block" : "none";
+      roiSvg.style.display = (heatmapChecked && roiSvg.children.length > 0) ? "block" : "none";
+    }
+
+    btnHeatmap.addEventListener("click", () => {
+      heatmapChecked = !heatmapChecked;
+      btnHeatmap.classList.toggle("checked", heatmapChecked);
+      updateOverlayVisibility();
+    });
+
+    const MAX_UPLOAD_MB = 30;
+
+    async function postWithTimeout(url, options, seconds) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), seconds * 1000);
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (e) {
+          data = { detail: `Server error (${res.status})` };
+        }
+        return { res, data };
+      } catch (err) {
+        if (err.name === "AbortError") {
+          throw new Error(`No answer from the server after ${seconds} s. Try again in a minute.`);
+        }
+        throw new Error("Could not reach the server.");
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Încărcare imediată (preview + date pacient)
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+
+      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        lblStatus.style.color = "#ff5555";
+        lblStatus.textContent = `File too large (max ${MAX_UPLOAD_MB} MB).`;
+        lblStatus.style.display = "block";
+        fileInput.value = "";
+        return;
+      }
+
+      selectedFile = file;
+      lastResult = null;
+      clearOverlay();
+      btnHeatmap.style.display = "none";
+      resultContainer.style.display = "none";
+      lblStatus.style.color = "#50fa7b";
+      lblStatus.textContent = "Loading image...";
+      lblStatus.style.display = "block";
+      btnAnalyse.disabled = true;
+
+      const form = new FormData();
+      form.append("file", file);
+
+      try {
+        const { res, data } = await postWithTimeout("api/preview", { method: "POST", body: form }, 60);
+        if (!res.ok) throw new Error(data.detail || "Failed to load image");
+
+        imgW = data.width;
+        imgH = data.height;
+        scene.style.width = imgW + "px";
+        scene.style.height = imgH + "px";
+        baseImg.width = imgW;
+        baseImg.height = imgH;
+        baseImg.src = "data:image/png;base64," + data.image_b64;
+        scene.style.display = "block";
+        fitToView();
+
+        lblPatientInfo.textContent =
+          `Patient: ${data.patient}\n` +
+          `ID: ${data.patient_id}\n` +
+          `Study: Mammography\n` +
+          `View: ${data.side} breast ${data.view}\n` +
+          `File: ${data.file}`;
+        lblPatientInfo.style.display = "block";
+
+        lblStatus.style.display = "none";
+        btnAnalyse.disabled = false;
+      } catch (err) {
+        lblStatus.style.color = "#ff5555";
+        lblStatus.textContent = `Failed to load image.\n${err.message}`;
+      }
+    });
+
+    btnAnalyse.addEventListener("click", startAnalysis);
+
+    async function startAnalysis() {
+      if (!selectedFile) return;
+
+      btnAnalyse.disabled = true;
+      btnRegenerate.disabled = true;
+      btnUploadLabel.classList.add("disabled");
+      resultContainer.style.display = "none";
+      lblStatus.style.color = "#50fa7b";
+      lblStatus.textContent = "Analyzing your image...";
+      lblStatus.style.display = "block";
+
+      const form = new FormData();
+      form.append("file", selectedFile);
+
+      try {
+        const { res, data } = await postWithTimeout("api/analyse", { method: "POST", body: form }, 180);
+        if (!res.ok) throw new Error(data.detail || "Analysis failed");
+
+        lastResult = data;
+        lblStatus.style.display = "none";
+
+        lblResult.className = data.priority;
+        lblResult.innerHTML =
+          `<b>Urgency: ${data.priority}</b><br><br>` +
+          `Malignancy score: ${data.malignant.toFixed(3)}<br>` +
+          `Benign-finding score: ${data.benign.toFixed(3)}<br>` +
+          `Why: ${data.explanation}<br>` +
+          `Source: ${data.model}<br>` +
+          `Explanation by: ${data.explanation_source}`;
+
+        // Heatmap + ROI-uri (cu grosime constantă la zoom, ca QPen.setCosmetic(True))
+        if (data.heatmap_b64) {
+          heatmapImg.src = "data:image/png;base64," + data.heatmap_b64;
+        }
+        roiSvg.setAttribute("viewBox", `0 0 ${imgW} ${imgH}`);
+        roiSvg.innerHTML = "";
+        data.rois.forEach((roi, rank) => {
+          const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          rect.setAttribute("x", roi.x);
+          rect.setAttribute("y", roi.y);
+          rect.setAttribute("width", roi.w);
+          rect.setAttribute("height", roi.h);
+          rect.setAttribute("fill", "none");
+          rect.setAttribute("stroke", rank === 0 ? "#ffb86c" : "#e0e0e0");
+          rect.setAttribute("stroke-width", rank === 0 ? "2" : "1");
+          rect.setAttribute("vector-effect", "non-scaling-stroke");
+          if (rank !== 0) rect.setAttribute("stroke-dasharray", "6,4");
+          roiSvg.appendChild(rect);
+        });
+
+        heatmapChecked = true;
+        btnHeatmap.classList.add("checked");
+        btnHeatmap.style.display = "block";
+        updateOverlayVisibility();
+        resultContainer.style.display = "flex";
+      } catch (err) {
+        lblStatus.style.color = "#ff5555";
+        lblStatus.textContent = `The AI could not analyse this image.\n${err.message}`;
+      } finally {
+        btnAnalyse.disabled = false;
+        btnRegenerate.disabled = false;
+        btnUploadLabel.classList.remove("disabled");
+      }
+    }
+
+    async function submitFeedback(feedbackType) {
+      if (!lastResult) return;
+      try {
+        const { res } = await postWithTimeout("api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            file: lastResult.file,
+            feedback: feedbackType,
+            priority: lastResult.priority,
+            malignant: lastResult.malignant,
+            model: lastResult.model,
+          }),
+        }, 15);
+        if (!res.ok) throw new Error();
+        alert(`Thank you for your ${feedbackType} feedback. This helps improve the model.`);
+      } catch (err) {
+        alert("Could not save the feedback. Please try again.");
+      }
+    }
+  </script>
+</body>
+</html>
